@@ -60,7 +60,7 @@
 
 ### Functional requirements
 
-1. The IoT Device must be able to collect sensor values from the enviromental         sensors every SAMPLE_FREQUENCY seconds.
+1. The IoT Device must be able to collect sensor values from the enviromental         sensors every `SAMPLE_FREQUENCY` seconds.
 
 2. The IoT Device must be able to transmit the sensor values to the Data Proxy via a WiFi Connection using either the MQTT, HTTP or CoAP protocols.
 
@@ -68,7 +68,7 @@
 
 4. The IoT Device must be able to transmit AQI data, the WiFi RSSI, the GPS position and the Device ID.
 
-5. It has to be possible to configure the SAMPLE_FREQUENCY, MIN_GAS_VALUE and MAX_GAS_VALUE at runtime.
+5. It has to be possible to configure the `SAMPLE_FREQUENCY`, `MIN_GAS_VALUE` and `MAX_GAS_VALUE` at runtime.
 
 6. The Data Proxy must acquire all the data sent by the IoT Device.
 
@@ -98,7 +98,7 @@
 
 19. The GRAFANA tool must be able to show the outdoor value in a separated graph.
 
-20. An additional Telegram Bot must be able to send alerts and periodic reports with average sensor values
+20. An additional Telegram Bot must be able to receive alerts and periodic reports with average sensor values
 
 21. The admin dashboard must let an administrator register new IoT Devices.
 
@@ -153,11 +153,11 @@ so that I can save all these data on the INFLUX database.
 
 - As a *Data Proxy* I want to tune at run time the parameters:
   
-  - SAMPLE_FREQUENCY
+  - `SAMPLE_FREQUENCY`
   
-  - MIN_GAS_VALUE
+  - `MIN_GAS_VALUE`
   
-  - MAX_GAS_VALUE
+  - `MAX_GAS_VALUE`
 
 - As a *User* I want to be notified by the DMS if the AQI ≥ 1.
 
