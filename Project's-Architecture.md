@@ -26,9 +26,7 @@ As per the application layer communication protocols, requirements F2 and NF1 sa
 
 #### HTTP case
 
-Since it is a unicast protocol, it requires the client, who initiates the communication with the first request, to know the position (IP) of the server. In our case, this can be achieved by both statically determining the IP of the server (both if the server is the IoT Device or the Data Proxy), or by utilizing a low cost discovery protocol, as mDNS ([Multicast DNS - Wikipedia](https://en.wikipedia.org/wiki/Multicast_DNS)). This problem express the need of adding a new non functional requirement, that goes as follows:
-
-- NF13: the IoT Device and Data Proxy must be able to mutually discover their IP addresses
+Since it is a unicast protocol, it requires the client, who initiates the communication with the first request, to know the position (IP) of the server. In our case, this can be achieved by both statically determining the IP of the server (both if the server is the IoT Device or the Data Proxy), or by utilizing a low cost discovery protocol, as mDNS, if the devices are local to the same local network ([Multicast DNS - Wikipedia](https://en.wikipedia.org/wiki/Multicast_DNS)).
 
 ##### IoT Device as a Client
 
@@ -66,9 +64,10 @@ As per the configurable parameters, it should be noted that also the communicati
 
 This problem express the need of a new non-functional requirement that goes as follows:
 
-- NF14: the IoT Device must be able to persistently store the current protocol in use in its EEPROM to be fault tolerant. The Data Proxy should do the same in a file.
+- NF13: the IoT Device must be able to persistently store the current protocol in use in its EEPROM to be fault tolerant. The Data Proxy should do the same in a file.
 
 Moreover, as said in the Runtime parameter change section, the protocol in use for this configuration is also independent from the messaging protocol used in the data communication. Due to the importance of the synchronization of this information on both devices, we deem important to use some kind of reliable communication of this configuration change: one could use the CoAP protocol for its being lightweight and leveraging its possibility to send "CONFIRMABLE" messages, which are messages that have to be acknowledged from the other end, and so are also resent if the message is not confirmed on time. One should note that the same can be achieved by HTTP, thanks to the underlying reliable transport protocol, but this application protocol is a bit heavier than CoAP.
+The option to use MQTT for this feature seems the most scalable one, as the IoT Device could subscribe to a configuration channel, in which the Data Proxy will send configuration data to a specific topic for that specific device to change protocol/parameters. Of course, this should have a higher quality of service, as this messages are important for the sake of synchronization of both the client and the server.
 
 ## Data Management System
 
@@ -100,12 +99,28 @@ There is no straightforward method to fire an alarm in Influx and then visualize
 
 ##### Alert with Grafana
 
-Grafana has a simple way to generate alerts from input data and visualize it separately in the dashboard under the alert tab. It is also very easy to send the alert to a notification endpoint ( i.e. a Telegram Bot for F20). 
+Grafana has a simple way to generate alerts from input data and visualize it separately in the dashboard under the alert tab. It is also very easy to send the alert to a notification endpoint ( i.e. a Telegram Bot for F20 ). 
 
 ### Data Analysis
 
 Si usa Prophet per semplicità e integrazione con INFLUX DB.
 
-## Project's Architecture Diagram
+### Additional Components
 
-![](C:\Users\gianm\AppData\Roaming\marktext\images\2022-05-29-18-31-43-image.png)
+#### Outdoor temperature
+
+There are many libraries that can be used to retrieve the outdoor temperature from Open API Weather by the IoT device's position (e.g. the meteo-stat Python library https://github.com/meteostat/meteostat-python ). This process can be carried out by another service on the same machine (Outdoor Temperature Component) of the data proxy or by the data proxy itself.
+
+The OTC should also be able to save the average of the new outdoor temperature data in the DMS, by storing it in the Influx DB. Also grafana should be able to show this in a separate graph.
+
+#### Web dashboard
+
+The admin dashboard should let the administrator add a new device by simply entering its ID in a form. We suppose that the ID is unique in the system for the sake of simplicity. The dashboard should also let the administrator configure the IoT devices configurable parameters. This can be achieved by sending a HTTP request (in the form of a REST API) to the Data Proxy, that subsequentially will initiate the configuration change mechanism with the IoT Device. To show the IoT Device's position on a map on the admin dashboard, the position will be provided by the and shown in a web frame using one of the available open API for map management (e.g. Google Maps open API). To let the administrator access the grafana dashboard, a simple URL link will suffice.
+
+## Logical Architecture
+
+Considering the conducted problem analisys, we decided to implement the following logical architecture.
+
+<img src="./Project%20Architecture.png" title="" alt="Project Architecture.png" data-align="center">
+
+In the image, the IoT device will play the role of the client for data communication, using the CoAP protocol, due to its being lightweight, and the data being less important than the parameter/protocol change, so an unreliable transport protocol is preferred for its speed. We preferred to give the role of the client to the IoT device because it is the one to know when it has fresh data to send, unlike the Data Proxy which would have to "guess" when to make a request and hope that the IoT Device has just finished the data acquisition phase. The second chosen protocol for data communication is MQTT, for which the IoT device will play the part of mesage producer and the Data Proxy of message consumer. The parameter change will be performed via MQTT, and will be initiated by the Data Proxy, thus the IoT device will be playing a subscriber role.
