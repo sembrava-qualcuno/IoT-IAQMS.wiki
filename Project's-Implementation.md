@@ -2,10 +2,10 @@
 
 ## IoT Device
 
-As already said in the Project's Architecture document, the IoT Device is a ESP-32 development board, powered by a ....V and with different GPIOs (analog and digital).
+As already said in the Project's Architecture document, the IoT Device is a ESP-32 development board with different GPIOs (analog and digital).
 The sensors are a DHT-11 for temperature and humidity measurements, and a MQ-2 for different gas measurements (CO is used in the project).
 
-The sensors are wired to the IoT Device via breadboard: the DHT-11 uses the GPIO2 digital pin while the MQ2 uses the GPIO36 digital pin, as shown in the wiring diagram below.
+The sensors are wired to the IoT Device via breadboard: the DHT-11 uses the GPIO2 digital pin while the MQ2 uses the GPIO36 digital pin, as shown in the wiring diagram below.![ESP32-DOIT-DEVKIT-V1-Board-Pinout-36-GPIOs-updated.png](./ESP32-DOIT-DEVKIT-V1-Board-Pinout-36-GPIOs-updated.png)
 
 Project files are divided as follows:
 
@@ -15,15 +15,17 @@ Project files are divided as follows:
 
 - `iot_device_utility.cpp`: files that implements the `iot_device.h` declared funtions. These functions are used by the `iot_device.ino` sketch to perform its tasks
 
-- `coap.h`: COAP protocol header files in which COAP `#define` configurations and functions declarations are stored
+- `coap.h`: COAP protocol header files in which COAP `#define` configurations and functions declarations are stored. Also, hardcoded IP address and port of the COAP  server are present.
 
 - `coap.cpp`: COAP protocol functions implementation
 
-- `mqtt.h`: MQTT protocol header files in which MQTT `#define` configurations and functions declarations are stored
+- `mqtt.h`: MQTT protocol header files in which MQTT `#define` configurations and functions declarations are stored. Also, harcoded hostname and port of the MQTT broker are present.
 
 - `mqtt.cpp`: MQTT protocol functions implementation
 
-These files fulfill requirements F1 to F5 and NF1 to NF3.
+- `StringTokenizer.h.c`: stores utility functions for string tokenizing
+
+These files fulfill requirements F1 to F5 and NF1 to NF3 and NF8-NF9.
 
 The data acquisition/communication actions are performed by a single thread. Specification are given in the following sections.
 
@@ -41,8 +43,8 @@ void loop()
     previousMillis = currentMillis;
 
     // Get data from sensors
+    [...]
 
-    ...
   }
 }
 ```
@@ -67,6 +69,8 @@ Indipendently of the protocol, the sent data String is formatted as follows:
 ```bash
 int(DEVICE_ID), String(GPS ->lat,long), float(TEMP), float(HUM), float(GAS), int(AQI), int(RSSI)
 ```
+
+AQI calculations are sent only after the first 5 measurements, as it needs to calculate the average of the last 5 data to work.
 
 #### COAP case
 
@@ -167,8 +171,9 @@ if (strcmp(topic, PROTOCOL_TOPIC))
     // Save new conf on EEPROM
     EEPROM.put(0, proto);
 }
-....
-....
+
+[...]
+
 // DATA TASK
 int proto;
 if (xQueueReceive(protocol_queue, &proto, (TickType_t)0) == pdTRUE)
@@ -195,11 +200,24 @@ Project files are divided as follows:
   
   - `docs/`: documentation folder
     
-    - `configuration-microservice-api.yaml`: yaml Swagger UI configuration file. This file can be uploaded to //TODO... to see the REST APIs documentation
+    - `configuration-microservice-api.yaml`: yaml configuration file. This file describes the REST APIs that the configuration-microservice will respond to. The file format is useful to the Swagger UI service, that will render the documentation in html.
+    - `swagger-ui/`: folder containing the swagger UI service on the local machine. Open the `REST-APIdocs.html` file in a browser to see the html render of the documentation.
 
-- 
+- `data-microservice/`: subfolder that stores all the data-microservice files
+  
+  - `data-microservice.py`: main Python3 script that implements the microservice.
+  
+  - `Dockerfile`: dockerfile to build the data-microservice as a docker image
+  
+  - `requirements.txt`: python modules and their versions needed for the right configuration of the microservice. Used  by the Dockerfile to let pip know what modules to install. To install locally, create a python virtual environment with `python3 -m venv .venv/`, then activate it `source .venv/bin/activate.sh` and finally `pip install requirements.txt`
 
-These files fulfill requirements F6-F7 and NF4-NF5.
+- `conf/`: folder storing the configuration files for the mosquitto MQTT broker
+
+- `data/configuration-microservice.env`: environment variables for the data/configuration microservices to be injected in the respective docker containers
+
+- `docker-compose.yml`: docker deployment file. It pulls the latest microservice and mosquitto images from DockerHub and run the respective containers.
+
+These files fulfill requirements F6-F7 and NF4-NF5-NF8-NF9.
 
 ### Configuration microservice
 
@@ -213,18 +231,117 @@ The data microservice is delegated to getting sensor data from the IoT Device an
 
 The microservice is developed in Python and listens to COAP `POST` requests on port `udp/8080` and it is subbed to the `/sensor-data` topic on the mosquitto broker.
 
+It acts as both a COAP server and a MQTT subscriber, on separate threads, to accept iot_device sensor data on both protocol at any time, as per requirement NF4. Once data arrives, it parses it to see if data are complete and not corrupted, in which case are discarded. If data are valid, they are sent to InfluxDB on the DMS machine. As per requirement NF5, data are sent as an Influx Point as values, except from the device id and GPS information, which are set as tags:
+
+```python
+measurement : str # The data from the sensors
+data_list = measurement.split(",")
+
+# Data parsing
+[...]
+
+p = influxdb_client.Point("IoT-Device").tag("device_id", int(data_list[0])).tag("GPS", str(data_list[1])+","+str(data_list[2])).field(
+            "temp", float(data_list[3])).field("hum", float(data_list[4])).field("gas", float(data_list[5])).field("RSSI", int(data_list[7]))
+    print("Influx record: ", p)
+    write_api.write(bucket=bucket, org=org, record=p)
+    print("Data successfully sent to Influx")
+```
+
 ### Performance Evaluation
+
+Outside the `Data Proxy ` folder, the `Performance Evaluation` folder holds the python script `performance-evaluation.py` that starts a possible performance evaluation on the IoT Device and collects the results once it ended. The script comes with different arguments to be called with:
+
+- `-d` or `-- deviceID`: device id to start the performance evaluation on. (Default: 1)
+
+- `-n` or `--npackets`: the number of packets to be used in the evaluation (Default: 20)
+
+- `--host`: the MQTT broker ip address/ hostname (Default, for Docker use: mosquitto)
+
+Once called, it publishes the specified number of packets on the MQTT `/devices/{DEVICE_ID}/performance/activate` topic and waits for performance evaluation result on the MQTT `/devices/{DEVICE_ID}/performance/evaluation` topic.
 
 ## Data Management System
 
-## Alert/report management
+The Data Management System is logically composed by the InfluxDB, the Grafana dashboard, Data Analytics script and reporting Telegram Bot (which will be discussed later on), but are phisically deployed in the same machine of the Data Proxy.
+
+Project files are divided as follows:
+
+- `config/`: InfluxDB instance configuration folder. Stores default Influx org, url and administrator token.
+
+- `data/`: InfluxDB instance data folder. Stores a local copy of the data, along with other useful configuration explained below
+  
+  - `influxd.bolt`: db that stores influx metadata such as Users, Buckets, API Tokens and so on.
+
+- `provisioning/`: grafana folder that contains configurations to be provided to the grafana folder at startup to auto configure some features
+  
+  - `dashboards/`: contains a yaml file that configure what dashboards have to be on your grafana instance
+  
+  - `datasources/`: contains a yaml file that automatically creates specified datasources with all the needed config parameters (in our case, the influxdb url and API token to correctly access in read mode all the buckets)
+  
+  - `IoT_AQMS/`: contains a yaml file that specifies how to build up the system dashboard
+  
+  - `notifiers/`: sets up the notification endpoints
+
+These files fulfill requirements F8-F9 and NF6.
+
+### InfluxDB
+
+The Influx time series Database has been configured to store data using  3 different buckets:
+
+- `sensor-data`: bucket in which the data-microservice stores data coming from the sensors through the IoT Device. The data-microservice has write permissions, while the Outdoor Temperature Component, Data Analytics, Telegram Bot and grafana dashboard have read permissions on the bucket.
+
+- `data-analytics`: bucket in which forecasted values are stored. Data Analytics script has write permissions, while grafana has read permissions on it.
+
+- `outdoor-temperature-data`: bucket in which the Outdoor temperature Component stores data gathered from the external OpenAPI Weather serivice. The OTC has write permissions, while grafana has read permissions on it.
+
+Of course, appropriate API tokens are generated to give read/write permissions to the project components as described before.
+
+### Grafana
+
+The grafana web dashboard is configured to fulfill all the given requirements. The dashboard holds a graph for every data measured by the sensors, along with an AQI and RSSI graph as well. Finally, a graph holding the Average outdoor temperature data at the location of the IoT device is added. Moreover, the Temperature, Humidity and Gas graphs also have the forecasted values shown. 
+
+An alert is shown on the AQI graph by the grafana dashboard once the AQI value gets higher than 0. The alert status is shown both with a heart icon next to the "AQI" graph title (green heart: all is well, red broken heart: alert fired), as well as on the graph with a vertical dotted line that indicates the point in time in which the alert has been fired. The alert has been configured using the built-in alert utility of grafana.
+
+//TODO: insert dashboard screenshot
 
 ## Data Analytics
+
+The data analytics is a python script that also can be built as a Docker image. The deployment is actually paired with the one of the DMS, so calling the docker compose script will also spawn up a data analytics container.
+
+The actual forecasting is made with the help of the Prophet module. The script begins by fetching some data from the `sensor-data` bucket in the Influx DB, to train the prophet model. The data interval to fetch is configurable using environmental varibles, with the default interval that spans from the current time to 30 days prior. These data are provided to the prophet module, to train it. Thenm the actual forecasting is performed. The result is written on the `data-analytics` bucket in the Influx DB. The process repeats three times, once per measurement to forecast (i.e. temperature, humidity, gas concentration).
+
+The script actually spawns up a daemon, which repeats the process every minute by default. The number of minutes to wait is configurable, as the number of points to forecast per run, defaulting to 1. So the default actually tries to forecast 1 point of data of the next minute.
 
 ## Additional Components
 
 ### Outdoor Temperature Component
 
+The outdoor temperature component is a separate component that runs in the Data Proxy machine. To do so, it leverages the `meteostat` python module, an openAPI wheater service that takes measurement from different stations from around the world.
+
+To get the Iot Device GPS coordinates, the component firstly queries the `sensor-data` Influx DB bucket for these information. Once the longitude and latitude are acquired, they are passed to the meteostat module to find the nearest wheater station. Once found, measurement from that wheater station are fetched every hour. The returned value is an average of the temperature calculated at every minute of that hour.
+
+The component runs as a daemon that, every hour, fetches new data of the past hour from the station and writes them in the `outdoor-temperature-data` bucket in the InfluxDB.
+
+//TODO add code snippet
+
 ### Telegram Bot
+
+A telegram bot has been developed to take care of the periodic reporting and alerting. The telegram bot will send an average of the three measurement to a telegram every mintue. The average is calculated on measurement of the last day. How often to send averages is configurable with environment variables. The Telegram Bot can also be called on command, by clicking the average button on Telegram. It also checks every 10 seconds if the system is in alert state: to do so, it stores the value of the last received AQI, if the current AQI rises from 0 to 1 or 2, it sends an alarm. If it stays that way, no alarm is raised, to avoid an overflow of alarms.
+
+```python
+def main():
+    application = Application.builder().token(bot_token).build()
+    job_queue = application.job_queue
+
+    job_queue.run_repeating(callback_minute, interval=bot_interval_averages, first=10) # Get measurement averages every bot_interval_averages minutes 
+
+    job_queue.run_repeating(get_AQI, interval=bot_interval_alert, first=10) # Check for AQI status every bot_interval_alert seconds
+
+    average_handler = CommandHandler('averages', get_average_command) # Add an handler for the averages button
+    application.add_handler(average_handler)
+
+    application.run_polling()
+```
+
+The bot is also spawned as a Docker container with the DMS docker compose.
 
 ### Administrator Web Dashboard
