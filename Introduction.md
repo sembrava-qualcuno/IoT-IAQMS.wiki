@@ -60,7 +60,9 @@
 
 ### Functional requirements
 
-1. The IoT Device must be able to collect sensor values from the enviromental         sensors every `SAMPLE_FREQUENCY` seconds.
+When the letter F is preponed to the requirement number in this document, it will refer to these functional requirements (e.g. F1 -> Functional requirement 1).
+
+1. The IoT Device must be able to collect sensor values from the enviromental sensors every `SAMPLE_FREQUENCY` seconds.
 
 2. The IoT Device must be able to transmit the sensor values to the Data Proxy via a WiFi Connection using either the MQTT, HTTP or CoAP protocols.
 
@@ -109,6 +111,8 @@
 24. The admin dashboard must let the administrator access the sensor data through the GRAFANA tool.
 
 ### Non functional requirements
+
+When the letters NF are preponed to the requirement number in this document, it will refer to these functional requirements (e.g. NF1 -> Non Functional requirement 1).
 
 1. The IoT Device must use at least two of the protocols mentioned in F2.
 

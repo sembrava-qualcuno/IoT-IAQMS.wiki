@@ -4,7 +4,7 @@
 
 ### IoT Device-Sensors communication
 
-The sensors will be physically attached to the IoT Device digital pins. Since the IoT Device is an ESP-32 board, the development will be carried out in C++ language; specifically, the [GitHub - adafruit/DHT-sensor-library](https://github.com/adafruit/DHT-sensor-library) will be used to read values from the DHT11 temperature and humidity sensor, and the [GitHub - labay11/MQ-2-sensor-library](https://github.com/labay11/MQ-2-sensor-library) will be used to read values from the MQ-2 sensor.
+The sensors will be physically attached to the IoT Device digital pins. Since the IoT Device is an ESP-32 board, the development will be carried out in C++ language; specifically, the [GitHub - adafruit/DHT-sensor-library](https://github.com/adafruit/DHT-sensor-library) will be used to read values from the DHT11 temperature and humidity sensor, and the [GitHub - miguel5612/MQSensorsLib](https://github.com/miguel5612/MQSensorsLib) will be used to read values from the MQ-2 sensor.
 
 ### Runtime parameters change
 
@@ -99,11 +99,11 @@ There is no straightforward method to fire an alarm in Influx and then visualize
 
 ##### Alert with Grafana
 
-Grafana has a simple way to generate alerts from input data and visualize it separately in the dashboard under the alert tab. It is also very easy to send the alert to a notification endpoint ( i.e. a Telegram Bot for F20 ). 
+Grafana has a simple way to generate alerts from input data and visualize it separately in the dashboard under the alert tab as well as on the respective panel on the dashboard. It is also very easy to send the alert to a notification endpoint ( i.e. a Telegram Bot for F20 ). 
 
-### Data Analysis
+### Data Analytics
 
-Si usa Prophet per semplicità e integrazione con INFLUX DB.
+The use of the Facebook Prophet library is advised as it has a great integration with the InfluxDB time series database, and it is a simple, easy to configure tool that ensures good forecasting with little effort from the developers.
 
 ### Additional Components
 
@@ -123,4 +123,4 @@ Considering the conducted problem analisys, we decided to implement the followin
 
 <img src="./Project%20Architecture.png" title="" alt="Project Architecture.png" data-align="center">
 
-In the image, the IoT device will play the role of the client for data communication, using the CoAP protocol, due to its being lightweight, and the data being less important than the parameter/protocol change, so an unreliable transport protocol is preferred for its speed. We preferred to give the role of the client to the IoT device because it is the one to know when it has fresh data to send, unlike the Data Proxy which would have to "guess" when to make a request and hope that the IoT Device has just finished the data acquisition phase. The second chosen protocol for data communication is MQTT, for which the IoT device will play the part of mesage producer and the Data Proxy of message consumer. The parameter change will be performed via MQTT, and will be initiated by the Data Proxy, thus the IoT device will be playing a subscriber role.
+In the image, the IoT device will play the role of the client for data communication, using the CoAP protocol, due to its being lightweight, and the data being less important than the parameter/protocol change, so an unreliable transport protocol is preferred for its speed. We preferred to give the role of the client to the IoT device because it is the one to know when it has fresh data to send, unlike the Data Proxy which would have to "guess" when to make a request and hope that the IoT Device has just finished the data acquisition phase. The second chosen protocol for data communication is MQTT, for which the IoT device will play the part of message producer and the Data Proxy of message consumer. The parameter change will be performed via MQTT, and will be initiated by the Data Proxy, thus the IoT device will be playing a subscriber role.
