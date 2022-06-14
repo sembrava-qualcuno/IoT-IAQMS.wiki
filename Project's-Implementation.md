@@ -99,9 +99,11 @@ As per requirement F5 and NF1, NF3, the `SAMPLE_FREQUENCY`, `MIN_GAS_VALUE`, `MA
 
 All these variables are global variables defined in the `iot_device.h`.
 
-MQTT has been employed for its intrinsic asynchronicity, so the `void callback(char *topic, byte *payload, unsigned int length)` has been registered to accept configuration changes in the data acquisition idle times (i.e. while waiting for `SAMPLE_FREQUENCY` seconds).
+MQTT has been employed for its intrinsic asynchronicity, so the `void callback(char *topic, byte *payload, unsigned int length)` has been registered to accept configuration changes in the data acquisition idle times (i.e. while waiting for `SAMPLE_FREQUENCY` seconds). The publishing employs QoS 1.
 
-//TODO: maybe insert code lines for conf changes example
+```js
+
+```
 
 ### Performance evaluation
 
@@ -122,6 +124,42 @@ To do so, different global variables have been declared:
 - `int coap_pkt_rcv`: counter of coap response packet received
 
 The same variables are also declared for the MQTT protocol in the `iot_device.h` header file.
+
+For the CoAP case, the `pkt_time` is calculated right before sending the CoAP request. The RTT is calculated in the response callback, and addedd to the `pkt_delay_tot`; also, the `pkt_rcv` counter is updated.
+
+```cpp
+// Request sending phase
+if(performance_eval)
+    coap_pkt_time = millis(); 
+post(COAP_SERVER, COAP_PORT, COAP_RESOURCE, (uint8_t *) payload, strlen(payload));
+if(performance_eval)
+    coap_pkt_sent++;
+
+[...]
+
+// Response callback
+if(PERFORMANCE_EVAL != 0)
+{
+    long pkt_RTT = millis() - coap_pkt_time;
+    coap_pkt_delay_tot += pkt_RTT;
+    coap_pkt_rcv++;
+    Serial.print("Packet RTT: "); Serial.println(pkt_RTT);
+}
+```
+
+For the MQTT case, the `pkt_time` is calculated right before publishing data on the `sensor-data` topic. Then, the publishers subsribes to the same topic it has published into, to verify that the data are actuyally sent and received by the broker. Once the message arrives, the subscription callback fires. The RTT is calculated in the callback, and addedd to the `pkt_delay_tot`; also, the `pkt_rcv` counter is updated. 
+
+```cpp
+// Subscription callback
+if(PERFORMANCE_EVAL != 0)
+{
+    long pkt_RTT = millis() - mqtt_pkt_time;
+    mqtt_pkt_delay_tot += pkt_RTT;
+    mqtt_pkt_rcv++;
+    Serial.println("[MQTT Packet arrived to broker]");
+    Serial.print("Packet RTT: "); Serial.println(pkt_RTT);
+}
+```
 
 A performance evaluation is initiated by receiving the number of packets to perform the evaluation with on the `/devices/{DEVICE_ID}/performance/activate` topic. Aggregated result of the evaluation, once perfomed on the received number of packets, are published on the`/devices/{DEVICE_ID}/performance/evaluation` topic.
 
@@ -223,7 +261,7 @@ These files fulfill requirements F6-F7 and NF4-NF5-NF8-NF9.
 
 The configuration microservice is delegated to getting configuration/protocol changes requests from the Administration dashboard and publishing them to the mosquitto broker in the Data Proxy machine.
 
-The microservice is developed in Node.js and accepts specific REST APIs from the Administrator dashboard to perform its duties. A comprehensive documentation of the  accepted REST APIs can be found under the folder  `configuration-microservice/docs`. The microservice listens for HTTP `PUT`  requests on port `tcp/3000`, when a REST request arrives, it checks if the request contains at least one parameter value and/or a protocol value, and then publishes the received values on the right topics on the mosquitto broker (e.g. `/devices/{DEVICE_ID}/parameters` for conf. changes, `/devices/{DEVICE_ID}/protocol` for protocol changes).  
+The microservice is developed in Node.js, using the express module for Web backend capabilities and accepts specific REST APIs from the Administrator dashboard to perform its duties. A comprehensive documentation of the  accepted REST APIs can be found under the folder  `configuration-microservice/docs`. The microservice listens for HTTP `PUT`  requests on port `tcp/3000`, when a REST request arrives, it checks if the request contains at least one parameter value and/or a protocol value, and then publishes the received values on the right topics on the mosquitto broker (e.g. `/devices/{DEVICE_ID}/parameters` for conf. changes, `/devices/{DEVICE_ID}/protocol` for protocol changes).  
 
 ### Data microservice
 
@@ -301,7 +339,7 @@ The grafana web dashboard is configured to fulfill all the given requirements. T
 
 An alert is shown on the AQI graph by the grafana dashboard once the AQI value gets higher than 0. The alert status is shown both with a heart icon next to the "AQI" graph title (green heart: all is well, red broken heart: alert fired), as well as on the graph with a vertical dotted line that indicates the point in time in which the alert has been fired. The alert has been configured using the built-in alert utility of grafana.
 
-//TODO: insert dashboard screenshot
+![dashboard.png](./dashboard.png)
 
 ## Data Analytics
 
@@ -310,6 +348,8 @@ The data analytics is a python script that also can be built as a Docker image. 
 The actual forecasting is made with the help of the Prophet module. The script begins by fetching some data from the `sensor-data` bucket in the Influx DB, to train the prophet model. The data interval to fetch is configurable using environmental varibles, with the default interval that spans from the current time to 30 days prior. These data are provided to the prophet module, to train it. Thenm the actual forecasting is performed. The result is written on the `data-analytics` bucket in the Influx DB. The process repeats three times, once per measurement to forecast (i.e. temperature, humidity, gas concentration).
 
 The script actually spawns up a daemon, which repeats the process every minute by default. The number of minutes to wait is configurable, as the number of points to forecast per run, defaulting to 1. So the default actually tries to forecast 1 point of data of the next minute.
+
+### Performance Evaluation
 
 ## Additional Components
 
@@ -321,7 +361,25 @@ To get the Iot Device GPS coordinates, the component firstly queries the `sensor
 
 The component runs as a daemon that, every hour, fetches new data of the past hour from the station and writes them in the `outdoor-temperature-data` bucket in the InfluxDB.
 
-//TODO add code snippet
+```python
+def fetch_and_send():
+    gps_list = gps.split(",") # gps got from InluxDB
+    latitude = float(gps_list[0])
+    longitude = float(gps_list[1])
+
+    # Getting last hour hourly values for the chosen locality
+    print("Getting last hour outdoor temperature value through meteostat")
+    data = meteostat.Hourly(meteostat.Point(latitude, longitude),
+                  datetime.datetime.now() - datetime.timedelta(hours=1), datetime.datetime.now(), timezone="Europe/Rome").fetch()
+    print("Sending fetched data to influxdb")
+    print(data)
+    send_otc_data(data)
+
+
+schedule.every().hour.do(fetch_and_send)
+```
+
+This component fulfills requirement F16 to F19.
 
 ### Telegram Bot
 
@@ -342,6 +400,56 @@ def main():
     application.run_polling()
 ```
 
-The bot is also spawned as a Docker container with the DMS docker compose.
+The bot is also spawned as a Docker container with the DMS docker compose. It fulfills requirement F20.
 
 ### Administrator Web Dashboard
+
+The optional administrator web dashboard has been implemented using Node.js and the express module for Web/REST APIs backend, as well as static html and javascript files.
+
+Project files are divided as follows:
+
+- `public/`: subfolder that stores public site resources
+  
+  - `app.js`: javascript front-end utility functions
+  
+  - `index.html`: homepage that shows all available devices and let the administrator add new ones
+  
+  - `device.html`: page template for single device information such as map position and grafana dashboard link
+
+- `docs/`: subfolder that holds the documentation for the REST APIs that the component can answer to
+  
+  - `configuration-microservice-api.yaml`: yaml configuration file. This file describes the REST APIs that the configuration-microservice will respond to. The file format is useful to the Swagger UI service, that will render the documentation in html.
+  
+  - `swagger-ui/`: folder containing the swagger UI service on the local machine. Open the `REST-APIdocs.html` file in a browser to see the html render of the documentation.
+
+- `index.js`: main Node.js application that implements the backend: accepts REST API calls from the front-end and triggers device information fetching from InfluxDB.
+
+- `Dockerfile`: dockerfile to build the administration dashboard as a docker image
+
+- `docker-compose.yml`: docker deployment file. It pulls the latest dashboard image from DockerHub and run the respective container.
+
+These files fulfill requirements F21-F24.
+
+#### Front End
+
+The front end is simply divided into two html templates. The `homepage.html` holds the list of  available devices to inspect. Furthermore, it hosts a simple form that allows the administrator to insert a new Device Id, to add a new device to the dashboard. Every device comes with a "Show Device Info" button, that switches the view to a new page, the `device.html` page. This page will show further information for the chosen device, as the location on a map, and a link to the grafana dashboard which shows its measurements. A form to change the device's parameters and data communication protocol is also present.
+
+//TODO add images
+
+The map has been implemented by leveraging the `Leaflet` library: an open-source JavaScript library for interactive maps. The shown map is centered on the GPS position of the device and shows a marker on the actual position of the device.
+
+```javascript
+
+```
+
+#### Back End
+
+The backend is completely managed by an express Node.js server, which is in charge of accomodaing the front end needs, so by providing all the ids of the added devices and queryng influx to get their gps positions. Moreover, once a device is added by the administrator, it automatically creates a new Dashboard on the grafana component, already filled with the needed graphs, utilizing a dashboard template already filled with the required information. Finally, it collects the configuration and protocol changes from the front-end and pushes them to the configuration-microservice using its REST APIs, already presented in the Data Proxy section.
+
+```javascript
+
+```
+
+## Complete overview of the system
+
+//TODO insert final project architecture
