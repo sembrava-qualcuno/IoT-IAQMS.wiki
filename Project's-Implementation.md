@@ -38,12 +38,12 @@ void loop()
 {
   unsigned long currentMillis = millis();
 
-  if (currentMillis - previousMillis >= SAMPLE_FREQUENCY)
+  if (currentMillis - previousMillis >= SAMPLE_FREQUENCY * 1000)
   {
     previousMillis = currentMillis;
 
     // Get data from sensors
-    [...]
+    [...]
 
   }
 }
@@ -53,7 +53,7 @@ void loop()
 
 As suggested in the problem analysis, the [GitHub - adafruit/DHT-sensor-library](https://github.com/adafruit/DHT-sensor-library) and the [GitHub - miguel5612/MQSensorsLib](https://github.com/miguel5612/MQSensorsLib) are used to get the measurements from the DHT-11 and MQ2 sensors respectively. This is done in two functions, respectively `void get_dht_data(DHT_Unified *dht, String *data)` and `float get_mq2_data(MQUnifiedsensor *MQ2, String *data)`. These two functions take measurements from the respective sensors and append them to the data String, passed by reference to them. The mq2 function also returns the gas value, to be used in AQI computations by the `int computeAQI(float gas)` function. The AQI returned by this function is also appended to the data String.
 
-Once all the sensor data are acquired, this phase ends with the task appending the RSSI value to the data String, and calling the void `send_data(String data)` function that starts the data communication phase.
+Once all the sensor data are acquired, this phase ends with the task appending the RSSI value to the data String, and calling the `void send_data(String data)` function that starts the data communication phase.
 
 ### Data communication phase
 
@@ -101,8 +101,85 @@ All these variables are global variables defined in the `iot_device.h`.
 
 MQTT has been employed for its intrinsic asynchronicity, so the `void callback(char *topic, byte *payload, unsigned int length)` has been registered to accept configuration changes in the data acquisition idle times (i.e. while waiting for `SAMPLE_FREQUENCY` seconds). The publishing employs QoS 1.
 
-```js
+```cpp
+void callback(char *topic, byte *payload, unsigned int length)
+{
+    payload[length] = '\0';
+    String topicString = String(topic);
+    String payloadString = String((char*)payload);
 
+    Serial.print("Message arrived - topic [");
+    Serial.print(topicString);
+    Serial.println("] ");
+    Serial.print("payload: [");
+    Serial.print(payloadString);
+    Serial.println("]");
+
+    if(topicString == PARAMETERS_TOPIC)
+    {
+        Parameters p;
+        StringTokenizer tokens(payloadString, ",");
+
+        String token = tokens.nextToken();
+        if(token != " ") 
+            SAMPLE_FREQUENCY = token.toInt();
+        token = tokens.nextToken();
+        if(token != " ") 
+            MIN_GAS_VALUE = token.toInt();
+        token = tokens.nextToken();
+        if(token != " ") 
+            MAX_GAS_VALUE = token.toInt();
+
+        p.sample_frequency = SAMPLE_FREQUENCY;
+        p.min_gas_value = MIN_GAS_VALUE;
+        p.max_gas_value = MAX_GAS_VALUE;
+        EEPROM.put(sizeof(int), p);
+        EEPROM.commit();
+    }
+    else if(topicString == PROTOCOL_TOPIC)
+    {
+        Serial.println("Switch protocol");
+        PROTOCOL = atoi((char *) payload);
+        int protocol = PROTOCOL;
+        EEPROM.put(0, protocol);
+        EEPROM.commit();
+    }
+```
+
+To fulfill requirement NF13, the iot_device will store all these configuration, once changed, in its EEPROM, to implement some sort of fault tolerance and read these values at every reboot:
+
+```cpp
+void get_conf_eeprom()
+{
+  Parameters p;
+  int proto = PROTOCOL;
+  // Empty EEPROM, initialize with default values
+  if(EEPROM.read(0) == 255)
+  {
+    Serial.println("Empty EEPROM, initialize with default values");
+    EEPROM.put(0, proto);
+
+    p.sample_frequency = SAMPLE_FREQUENCY;
+    p.min_gas_value = MIN_GAS_VALUE;
+    p.max_gas_value = MAX_GAS_VALUE;
+    EEPROM.put(sizeof(int), p);
+    EEPROM.commit();
+  }
+  else
+  {
+    EEPROM.get(0, proto);
+    PROTOCOL = proto;
+    EEPROM.get(sizeof(int), p);
+    SAMPLE_FREQUENCY = p.sample_frequency;
+    MIN_GAS_VALUE = p.min_gas_value;
+    MAX_GAS_VALUE = p.max_gas_value;
+    Serial.println("Got conf from EEPROM:");
+    Serial.print("SAMPLE_FREQUENCY: "); Serial.println(SAMPLE_FREQUENCY);
+    Serial.print("MIN_GAS_VALUE: "); Serial.println(MIN_GAS_VALUE);
+    Serial.print("MAX_GAS_VALUE: "); Serial.println(MAX_GAS_VALUE);
+    Serial.print("PROTOCOL: "); Serial.println(PROTOCOL);
+  }
+}
 ```
 
 ### Performance evaluation
@@ -197,7 +274,7 @@ protocol_queue = xQueueCreate(1, sizeof(int));
 performance_queue = xQueueCreate(1, sizeof(int));
 ```
 
-For instance, the configuration task, will populate the queues with parameter/procol value changes or with the number of packets to start the performance evaluation and the data task will check on the queues if some new values are present before initiating the acquisition/communication phases. 
+For instance, the configuration task, will populate the queues with parameter/protocol value changes or with the number of packets to start the performance evaluation and the data task will check on the queues if some new values are present before initiating the acquisition/communication phases. 
 
 ```cpp
 //CONFIGURATION TASK
@@ -247,7 +324,7 @@ Project files are divided as follows:
   
   - `Dockerfile`: dockerfile to build the data-microservice as a docker image
   
-  - `requirements.txt`: python modules and their versions needed for the right configuration of the microservice. Used  by the Dockerfile to let pip know what modules to install. To install locally, create a python virtual environment with `python3 -m venv .venv/`, then activate it `source .venv/bin/activate.sh` and finally `pip install requirements.txt`
+  - `requirements.txt`: python modules and their versions needed for the right configuration of the microservice. Used  by the Dockerfile to let pip know what modules to install. To install locally, create a python virtual environment with `python3 -m venv .venv/`, then activate it `source .venv/bin/activate.sh` and finally `pip install -r requirements.txt`
 
 - `conf/`: folder storing the configuration files for the mosquitto MQTT broker
 
@@ -263,13 +340,64 @@ The configuration microservice is delegated to getting configuration/protocol ch
 
 The microservice is developed in Node.js, using the express module for Web backend capabilities and accepts specific REST APIs from the Administrator dashboard to perform its duties. A comprehensive documentation of the  accepted REST APIs can be found under the folder  `configuration-microservice/docs`. The microservice listens for HTTP `PUT`  requests on port `tcp/3000`, when a REST request arrives, it checks if the request contains at least one parameter value and/or a protocol value, and then publishes the received values on the right topics on the mosquitto broker (e.g. `/devices/{DEVICE_ID}/parameters` for conf. changes, `/devices/{DEVICE_ID}/protocol` for protocol changes).  
 
+```js
+app.put('/devices/:deviceId', (req, res) => {
+    const deviceId = req.params.deviceId
+    const parameters = req.body
+    var validParameters = false
+    var resultParameters = {}
+
+    // Check if there is the sample frequency and if it is positive
+    if(typeof parameters.sampleFrequency != 'undefined') {
+        if(parameters.sampleFrequency <= 0)
+            res.status(400).json(apiErrorNegative)
+        else {
+            validParameters = true
+            resultParameters.sampleFrequency = parameters.sampleFrequency
+        }
+    }
+
+    // Check if there is the min gas value and if it is not negative
+    if(typeof parameters.minGasValue != 'undefined') {
+        if(parameters.minGasValue < 0)
+            res.status(400).json(apiErrorNegative)
+        else {
+            validParameters = true
+            resultParameters.minGasValue = parameters.minGasValue
+        }
+    }
+
+    // Check if there is the max gas value and if it is not negative
+    if(typeof parameters.maxGasValue != 'undefined') {
+        if(parameters.maxGasValue < 0)
+            res.status(400).json(apiErrorNegative)
+        else {
+            validParameters = true
+            resultParameters.maxGasValue = parameters.maxGasValue
+        }
+    }
+
+    if(validParameters) // At least one parameter is valid
+        mqttClient.publish(`/devices/${deviceId}/parameters`, encodeParameters(resultParameters), {"qos":1});
+
+    // Check if there is the protocol and if it is a supported protocol
+    if(typeof parameters.protocol != 'undefined') {
+        if(!(parameters.protocol in supportedProtocols))
+            res.status(400).json(apiErrorProtocol)
+        else {
+            validParameters = true;
+            mqttClient.publish(`/devices/${deviceId}/protocol`, String(supportedProtocols[parameters.protocol]), {"qos":1})
+        }
+    }
+```
+
 ### Data microservice
 
 The data microservice is delegated to getting sensor data from the IoT Device and storing them on the InfluxDB.
 
 The microservice is developed in Python and listens to COAP `POST` requests on port `udp/8080` and it is subbed to the `/sensor-data` topic on the mosquitto broker.
 
-It acts as both a COAP server and a MQTT subscriber, on separate threads, to accept iot_device sensor data on both protocol at any time, as per requirement NF4. Once data arrives, it parses it to see if data are complete and not corrupted, in which case are discarded. If data are valid, they are sent to InfluxDB on the DMS machine. As per requirement NF5, data are sent as an Influx Point as values, except from the device id and GPS information, which are set as tags:
+It acts as both a COAP server and a MQTT subscriber, on separate threads, to accept iot_device sensor data on both protocol at any time, as per requirement NF4; this also prevents us from storing the protocol in use in a file as suggested in requirement NF13. Once data arrives, it parses it to see if data are complete and not corrupted, in which case are discarded. If data are valid, they are sent to InfluxDB on the DMS machine. As per requirement NF5, data are sent as an Influx Point as values, except from the device id and GPS information, which are set as tags:
 
 ```python
 measurement : str # The data from the sensors
@@ -345,11 +473,13 @@ An alert is shown on the AQI graph by the grafana dashboard once the AQI value g
 
 The data analytics is a python script that also can be built as a Docker image. The deployment is actually paired with the one of the DMS, so calling the docker compose script will also spawn up a data analytics container.
 
-The actual forecasting is made with the help of the Prophet module. The script begins by fetching some data from the `sensor-data` bucket in the Influx DB, to train the prophet model. The data interval to fetch is configurable using environmental varibles, with the default interval that spans from the current time to 30 days prior. These data are provided to the prophet module, to train it. Thenm the actual forecasting is performed. The result is written on the `data-analytics` bucket in the Influx DB. The process repeats three times, once per measurement to forecast (i.e. temperature, humidity, gas concentration).
+The actual forecasting is made with the help of the Prophet module. The script begins by fetching some data from the `sensor-data` bucket in the Influx DB, to train the prophet model. The data interval to fetch is configurable using environmental varibles, with the default interval that spans from the current time to 30 days prior. These data are provided to the prophet module, to train it. Then, the actual forecasting is performed. The result is written on the `data-analytics` bucket in the Influx DB. The process repeats three times, once per measurement to forecast (i.e. temperature, humidity, gas concentration).
 
 The script actually spawns up a daemon, which repeats the process every minute by default. The number of minutes to wait is configurable, as the number of points to forecast per run, defaulting to 1. So the default actually tries to forecast 1 point of data of the next minute.
 
 ### Performance Evaluation
+
+We used the diagnostics prophet modules to perform the Mean Squared Error computation for our chosen forecasting algorithm. The script that starts the forecasted algorythm assessment is  `Data Analytics/mse.py`. It uses the prophet cross validation function to load a set of actual data and perform a forecast using different parameters (i.e. the size of the forecast horizon, of the initial training period and the spacing between cutoff dates). The output of this function is a dataframe that is sent as an input to the performance metrics prophet funtion that performs different metrics computation over the actual and forecasted data, of which we are intereseted in the MSE. The output of the performance metrics (only MSE) is saved on a file. A sample can be found at `Data Analytics/performance.txt`
 
 ## Additional Components
 
@@ -432,24 +562,34 @@ These files fulfill requirements F21-F24.
 
 #### Front End
 
-The front end is simply divided into two html templates. The `homepage.html` holds the list of  available devices to inspect. Furthermore, it hosts a simple form that allows the administrator to insert a new Device Id, to add a new device to the dashboard. Every device comes with a "Show Device Info" button, that switches the view to a new page, the `device.html` page. This page will show further information for the chosen device, as the location on a map, and a link to the grafana dashboard which shows its measurements. A form to change the device's parameters and data communication protocol is also present.
+The front end is simply divided into two html templates. The `homepage.html` holds the list of  available devices to inspect. Furthermore, it hosts a simple form that allows the administrator to insert a new Device Id, to add a new device to the dashboard.  
 
-//TODO add images
+![homepage.png](./homepage.png)
 
-The map has been implemented by leveraging the `Leaflet` library: an open-source JavaScript library for interactive maps. The shown map is centered on the GPS position of the device and shows a marker on the actual position of the device.
+Every device comes with a "Show Device Info" button, that switches the view to a new page, the `device.html` page. This page will show further information for the chosen device, as the location on a map, and a link to the grafana dashboard which shows its measurements. A form to change the device's parameters and data communication protocol is also present.
+
+![devices.png](D:\Uni\Magistrale\II%20Anno\II%20Semestre\IoT\Progetto\IoT-IAQMS.wiki\devices.png)
+
+
+
+The map has been implemented by leveraging the [Leaflet](https://leafletjs.com/) js library: an open-source JavaScript library for interactive maps. The shown map is centered on the GPS position of the device and shows a marker on the actual position of the device.
 
 ```javascript
+var map = L.map('deviceMap').setView([device.GPS.lat, device.GPS.long], 13);
 
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+L.marker([device.GPS.lat, device.GPS.long]).addTo(map)
+    .bindPopup('Device ' + device_id)
+    .openPopup();
 ```
 
 #### Back End
 
-The backend is completely managed by an express Node.js server, which is in charge of accomodaing the front end needs, so by providing all the ids of the added devices and queryng influx to get their gps positions. Moreover, once a device is added by the administrator, it automatically creates a new Dashboard on the grafana component, already filled with the needed graphs, utilizing a dashboard template already filled with the required information. Finally, it collects the configuration and protocol changes from the front-end and pushes them to the configuration-microservice using its REST APIs, already presented in the Data Proxy section.
-
-```javascript
-
-```
+The backend is completely managed by an express Node.js server, listening on port `tcp/3002`, which is in charge of accomodating the front end needs, so by providing all the ids of the added devices and queryng influx to get their gps positions. Moreover, once a device is added by the administrator, it automatically creates a new Dashboard on the grafana component, already filled with the needed graphs, utilizing a dashboard template already filled with the required information. Finally, it collects the configuration and protocol changes from the front-end and pushes them to the configuration-microservice using its REST APIs, already presented in the Data Proxy section.
 
 ## Complete overview of the system
 
-//TODO insert final project architecture
+![Project_Implementation.png](./Project_Implementation.png)
